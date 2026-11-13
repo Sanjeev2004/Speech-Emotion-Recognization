@@ -1,16 +1,62 @@
 # Speech Emotion Recognition
 
+[![CI](https://github.com/Sanjeev2004/Speech-Emotion-Recognization/actions/workflows/ci.yml/badge.svg)](https://github.com/Sanjeev2004/Speech-Emotion-Recognization/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
+[![React](https://img.shields.io/badge/React-18-61DAFB.svg?logo=react&logoColor=white)](frontend/)
+[![Live demo](https://img.shields.io/badge/demo-Vercel-black.svg)](https://ser-frontend-beta.vercel.app)
+[![API docs](https://img.shields.io/badge/API-Swagger-85EA2D.svg)](https://ser-backend-bice.vercel.app/docs)
+
 Detect the emotion in a voice clip: **neutral, happy, sad, angry, fear or disgust**.
 
 This project trains and compares 9 machine learning models on two public emotional-speech datasets. It then serves the best small model through a FastAPI backend and a React web app. Nothing needs Docker. Training runs on a free Kaggle GPU, and the app runs on Vercel's free tier.
 
-**Live demo:** https://ser-frontend-beta.vercel.app
+**Live demo:** https://ser-frontend-beta.vercel.app  
 **API docs (Swagger):** https://ser-backend-bice.vercel.app/docs
+
+> **Repo tip:** Suggested GitHub description — *End-to-end speech emotion recognition: speaker-independent BiLSTM (~53% UAR) served via FastAPI + ONNX and a React demo. Fixed a legacy notebook that scored near chance (~22%).*
+
+---
+
+## Project strengths
+
+- **Speaker-independent evaluation** — no actor leaks from train into test, so scores reflect emotion, not voice ID.
+- **Fair comparison** — 9 model families (classical → spectrogram → SSL) on the same splits, with UAR as the primary SER metric.
+- **Production path that fits free hosting** — best small model exported to ONNX (~2.5 MB), FastAPI + `onnxruntime`, React UI; no Docker, ~215 MB RAM at serve time.
+- **Training ↔ serving parity** — identical feature code in `ml/` and `backend/`, guarded by a sync test, so production numbers match the leaderboard.
+- **Honest baseline lift** — legacy notebook ~22% → current BiLSTM ~53% UAR vs ~16.7% random (6 classes).
+
+### Baseline comparison
+
+| System | Metric | Score | Notes |
+|---|---|---|---|
+| Random guess (6 emotions) | chance | **~16.7%** | Uniform over neutral / happy / sad / angry / fear / disgust |
+| Legacy TensorFlow notebook | test accuracy | **~22%** | Near chance; wrong RAVDESS labels, random split, broken CNN-LSTM reshape ([§11](#11-what-changed-from-the-original-notebook)) |
+| **This repo — BiLSTM + attention** | **UAR** (CREMA-D held-out speakers) | **~53%** | Deployed ONNX model; accuracy / macro-F1 similar ([§2](#2-results-so-far)) |
+
+---
+
+## Problem this project solves
+
+**Interview pitch (30–45 seconds):**
+
+> “I rebuilt speech emotion recognition end-to-end after an early notebook scored near chance. The core bugs were wrong emotion labels, speaker leakage in the split, and a reshape that mixed time and frequency. With a speaker-independent pipeline, shared log-mel features, and a BiLSTM with attention, we reach about **53% UAR** on held-out CREMA-D actors versus **~17% random** and **~22%** on the old notebook. The same feature code trains the model and serves it: FastAPI loads a small ONNX file, and a React app lets you record or upload audio. I’d position it as an assistive signal for call-center QA, mental-health triage support, or emotion-aware UX — always with human review, and knowing acted English data won’t match messy real calls.”
+
+**Talking points**
+
+| Use case | How this project helps | Ethical / limitation framing |
+|---|---|---|
+| **Call-center QA** | Flag high-arousal segments (anger / frustration) for coach review instead of listening to every call | Assistive only — not a score for agents; accents, noise, and code-switching will hurt accuracy |
+| **Mental-health triage assist** | Surface possible low-arousal / negative affect as a *queueing hint* for a clinician or hotline worker | **Not diagnosis.** Acted corpora ≠ clinical speech; false positives/negatives can harm; keep a human in the loop |
+| **Emotion-aware apps / UX** | Adapt tone of replies, pacing, or UI when the user sounds stressed or delighted | Consent and transparency matter; avoid dark patterns that exploit predicted affect |
+
+**Hard limits to say out loud:** acted studio English, six discrete labels, CREMA-D-only CPU model in production today, and no claim of robustness on real telephony or clinical audio. See [§19 Limitations](#19-limitations-and-future-work).
 
 ---
 
 ## Table of contents
 
+0. [Problem this project solves](#problem-this-project-solves)
 1. [What the project does](#1-what-the-project-does)
 2. [Results so far](#2-results-so-far)
 3. [Key concepts in plain words](#3-key-concepts-in-plain-words)
@@ -138,20 +184,22 @@ Short notes. Each term is explained the first time it matters.
 ## 4. System architecture
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph Training ["Training (Kaggle GPU or local)"]
-        A[RAVDESS + CREMA-D wav files] --> B[Pre-process + cache features]
-        B --> C[Train 9 models]
-        C --> D[Leaderboard + charts]
-        C --> E[Export best small model to ONNX]
+        A[RAVDESS + CREMA-D wav files] --> B[Speaker-independent split]
+        B --> C[Pre-process + cache log-mel / MFCC / stats]
+        C --> D[Train 9 models]
+        D --> E[Leaderboard + charts in reports/]
+        D --> F[Export best small model to ONNX]
     end
-    subgraph Serving ["Serving (Vercel)"]
-        F[React frontend] -- "16 kHz WAV" --> G[FastAPI backend]
-        G -- "probabilities JSON" --> F
-        G --> H[onnxruntime + model.onnx]
+    subgraph Serving ["Serving (Vercel free tier)"]
+        G[React: mic or upload] -->|decode to 16 kHz mono WAV| H[FastAPI /api/predict]
+        H --> I[Shared audio_features.py]
+        I --> J[onnxruntime + bilstm.onnx]
+        J -->|emotion + 6 probabilities| G
+        E -.->|leaderboard.json| H
     end
-    E --> H
-    D --> G
+    F --> J
 ```
 
 **Why the pieces are split this way:**
@@ -168,6 +216,9 @@ flowchart LR
 ```
 Speech-Emotion-Recognization/
 ├── README.md
+├── LICENSE                          MIT (Copyright 2026 Sanjeev Kumar)
+├── Makefile / run.sh                Local backend + frontend helpers
+├── .github/workflows/ci.yml         pytest (backend + ml) + frontend build
 ├── render.yaml                      Render config (alternative backend host, no Docker)
 ├── reports/                         Leaderboard and charts from the latest training run
 │   ├── leaderboard.md / .csv / .json
@@ -388,7 +439,16 @@ git clone https://github.com/Sanjeev2004/Speech-Emotion-Recognization.git
 cd Speech-Emotion-Recognization
 ```
 
-### Backend
+### Quick start (both servers)
+
+```bash
+./run.sh
+# or: make run   (prints the same instructions; use `make backend` / `make frontend` in two terminals)
+```
+
+Then open http://localhost:5173 (UI) and http://localhost:8000/docs (API). Vite proxies `/api` to the backend in development.
+
+### Backend (manual)
 
 ```bash
 cd backend
@@ -400,7 +460,7 @@ uvicorn app.main:app --reload --port 8000
 
 Then open http://localhost:8000/docs. The model in `backend/models/` loads automatically.
 
-### Frontend
+### Frontend (manual)
 
 ```bash
 cd frontend
@@ -579,7 +639,7 @@ Settings:
 
 - **Backend environment:**
   - `ALLOWED_ORIGIN_REGEX = https://.*\.vercel\.app`
-  - `MODEL_BASE_URL = https://raw.githubusercontent.com/Sanjeev2004/Speech-Emotion-Recognization/full-project/backend/models`
+  - `MODEL_BASE_URL = https://raw.githubusercontent.com/Sanjeev2004/Speech-Emotion-Recognization/main/backend/models`
 - **Frontend environment:** `VITE_API_URL = https://ser-backend-bice.vercel.app`
 
 To deploy your own copy from GitHub:
@@ -589,7 +649,7 @@ To deploy your own copy from GitHub:
 
 Vercel functions sleep when idle. The first request after a pause takes a few seconds while the model loads.
 
-> If the branch named in `MODEL_BASE_URL` is merged and deleted, change the variable to point at `main`. Alternatively, deploy from Git so the `.onnx` file is part of the upload and the variable is not needed.
+> `MODEL_BASE_URL` should point at the **`main`** branch (the old `full-project` branch was merged). Prefer deploying from Git so the `.onnx` file is part of the upload; then the variable is only a fallback if the weight is missing from the deployment bundle.
 
 ### Alternative: Render (no Docker)
 
@@ -604,10 +664,13 @@ The free tier has 512 MB RAM, which is enough for the spectrogram models.
 
 ## 18. Testing
 
+GitHub Actions (`.github/workflows/ci.yml`) runs the same three checks on every push and PR to `main`.
+
 ```bash
 cd ml && pytest -q        # synthetic dataset: manifest + split, log-mel shape, trains 6 models, compare, ONNX export
 cd backend && pytest -q   # /api/health, /api/models, /api/results, /api/predict, bad audio, features in sync
 cd frontend && npm run build
+# or: make ml-test backend-test frontend-build
 ```
 
 **Checks done before deployment:**
@@ -666,3 +729,5 @@ cd frontend && npm run build
 - `microsoft/wavlm-base-plus`
 
 Both datasets are for non-commercial research use. The audio files are **not** stored in this repository; download them from the sources above.
+
+**Code licence:** this repository’s source is under the [MIT License](LICENSE) (Copyright 2026 Sanjeev Kumar). Dataset licences above still apply to the audio you download separately.

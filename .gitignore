@@ -1,22 +1,33 @@
 # Python
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
 .venv/
 venv/
-.pytest_cache/
 .env
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+.coverage
+htmlcov/
 
-# ML outputs (large) - keep reports/ and backend/models/ in git
+# ML outputs (large) — keep reports/ and backend/models/*.onnx in git
 ml/cache/
 ml/runs/
 ml/data/
 *.pt
 *.joblib
 *.zip
+*.h5
+*.ckpt
+*.safetensors
 
 # Node
 frontend/node_modules/
 frontend/dist/
+frontend/.env
+frontend/.env.local
 
 # OS / editors
 .DS_Store
@@ -24,3 +35,5 @@ Thumbs.db
 .vscode/
 .idea/
 .ipynb_checkpoints/
+*.swp
+*~
