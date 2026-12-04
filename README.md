@@ -2,14 +2,16 @@
 
 [![CI](https://github.com/Sanjeev2004/Speech-Emotion-Recognization/actions/workflows/ci.yml/badge.svg)](https://github.com/Sanjeev2004/Speech-Emotion-Recognization/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
+[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-blue.svg)](https://www.python.org/)
 [![React](https://img.shields.io/badge/React-18-61DAFB.svg?logo=react&logoColor=white)](frontend/)
 [![Live demo](https://img.shields.io/badge/demo-Vercel-black.svg)](https://ser-frontend-beta.vercel.app)
 [![API docs](https://img.shields.io/badge/API-Swagger-85EA2D.svg)](https://ser-backend-bice.vercel.app/docs)
 
 Detect the emotion in a voice clip: **neutral, happy, sad, angry, fear or disgust**.
 
-This project trains and compares 9 machine learning models on two public emotional-speech datasets. It then serves the best small model through a FastAPI backend and a React web app. Nothing needs Docker. Training runs on a free Kaggle GPU, and the app runs on Vercel's free tier.
+The training code can compare 9 model families on two public emotional-speech datasets (RAVDESS and CREMA-D). **The numbers published in this repository come from one finished run:** speaker-independent CREMA-D, on CPU, three models (BiLSTM + attention, RBF SVM, Random Forest). The BiLSTM is the one served by the FastAPI + ONNX backend and the React app. The other six models are implemented and covered by a synthetic-audio smoke test; they do not have published scores yet.
+
+Nothing needs Docker. A full comparison is meant to run on a free Kaggle GPU. The app is set up for Vercel's free tier.
 
 **Live demo:** https://ser-frontend-beta.vercel.app  
 **API docs (Swagger):** https://ser-backend-bice.vercel.app/docs
@@ -22,7 +24,7 @@ This project trains and compares 9 machine learning models on two public emotion
 
 - **Speaker-independent evaluation** — no actor leaks from train into test, so scores reflect emotion, not voice ID.
 - **Fair comparison** — 9 model families (classical → spectrogram → SSL) on the same splits, with UAR as the primary SER metric.
-- **Production path that fits free hosting** — best small model exported to ONNX (~2.5 MB), FastAPI + `onnxruntime`, React UI; no Docker, ~215 MB RAM at serve time.
+- **Production path that fits free hosting** — BiLSTM exported to ONNX (2.52 MB, see `backend/models/bilstm__cremad.json`), FastAPI + `onnxruntime`, React UI. The server does not import PyTorch. No Docker.
 - **Training ↔ serving parity** — identical feature code in `ml/` and `backend/`, guarded by a sync test, so production numbers match the leaderboard.
 - **Honest baseline lift** — legacy notebook ~22% → current BiLSTM ~53% UAR vs ~16.7% random (6 classes).
 
@@ -85,7 +87,7 @@ This project trains and compares 9 machine learning models on two public emotion
 
 | Part | What it does |
 |---|---|
-| **ML pipeline** (`ml/`) | Reads RAVDESS and CREMA-D, splits the data by speaker, extracts features once and caches them, trains 9 models, evaluates each one on every test set and builds a leaderboard with charts. It also exports the chosen model to ONNX. |
+| **ML pipeline** (`ml/`) | Reads RAVDESS and CREMA-D, splits by speaker, caches features, and can train 9 models. The committed leaderboard is the three models that were actually run. It also exports a chosen spectrogram model to ONNX. |
 | **Backend** (`backend/`) | A FastAPI server. It accepts an audio file, turns it into a spectrogram, runs the ONNX model and returns a probability for each emotion. |
 | **Frontend** (`frontend/`) | A React app. You can record from the microphone or upload a file and see the prediction. It also shows the model comparison and explains how the system works. |
 
@@ -188,7 +190,7 @@ flowchart TB
     subgraph Training ["Training (Kaggle GPU or local)"]
         A[RAVDESS + CREMA-D wav files] --> B[Speaker-independent split]
         B --> C[Pre-process + cache log-mel / MFCC / stats]
-        C --> D[Train 9 models]
+        C --> D[Train up to 9 models]
         D --> E[Leaderboard + charts in reports/]
         D --> F[Export best small model to ONNX]
     end
@@ -205,7 +207,7 @@ flowchart TB
 **Why the pieces are split this way:**
 
 - **Training is heavy** (GPU, PyTorch, transformers), so it runs on Kaggle, and only the small `.onnx` file plus a JSON leaderboard come back.
-- **Serving is light.** The backend needs only `numpy`, `scipy`, `soundfile`, `onnxruntime` and `fastapi`. In local tests it used about 215 MB of RAM.
+- **Serving is light.** The backend needs only `numpy`, `scipy`, `soundfile`, `onnxruntime` and `fastapi`. It does not import PyTorch or librosa.
 - **The frontend does the audio decoding.** The browser decodes any format (webm from the mic, mp3, m4a) and sends a plain WAV. The server never needs `ffmpeg`.
 - **Feature extraction is the same code in training and serving.** `ml/ser/audio_features.py` and `backend/app/audio_features.py` are identical (a test checks this). If the two ever differed, the model would see different numbers in production and accuracy would silently drop.
 
@@ -282,7 +284,7 @@ Speech-Emotion-Recognization/
 | Content | 2 fixed sentences | 12 fixed sentences |
 | Clips used here | 1,056 | 7,442 |
 | Recording | Studio, very clean | More varied quality |
-| Kaggle dataset | `uwrfkaggler/ravdess-emotional-speech-audio` | `ejlok1/cremad` |
+| Where to download | [Zenodo 1188976](https://zenodo.org/records/1188976), file `Audio_Speech_Actors_01-24.zip` (CC BY-NC-SA 4.0). Kaggle mirror used by the notebook: `uwrfkaggler/ravdess-emotional-speech-audio` | [CREMA-D GitHub](https://github.com/CheyneyComputerScience/CREMA-D), folder `AudioWAV` (ODbL). Kaggle mirror: `ejlok1/cremad` |
 
 **Label mapping.** Only the 6 emotions present in **both** datasets are used, so models can be trained on one dataset and tested on the other.
 
@@ -301,7 +303,7 @@ How the file names are read:
 - RAVDESS `03-01-05-01-02-01-12.wav` = modality `03` (audio only), channel `01` (speech), emotion `05` (angry), intensity, statement, repetition, actor `12`.
 - CREMA-D `1001_DFA_ANG_XX.wav` = actor `1001`, sentence `DFA`, emotion `ANG`, level `XX`.
 
-**Split.** For each dataset separately, the actors are shuffled with a fixed seed (42) and divided 70% / 15% / 15% into train / validation / test **by actor**. For CREMA-D this gives 63 / 14 / 14 actors (5,153 / 1,142 / 1,147 clips). "Combined" means the union of both datasets' splits.
+**Split.** For each dataset separately, the actors are shuffled with a fixed seed (42) and divided 70% / 15% / 15% into train / validation / test **by actor**. The committed leaderboard's CREMA-D test split has **1,147** clips (`reports/leaderboard.json`). The author's full-corpus count for that seed is 63 / 14 / 14 actors and 5,153 / 1,142 / 1,147 clips (those three clip counts sum to 7,442). CI checks the 1,147 and the metrics. It does not re-count train and validation, because the wav files are not in git. "Combined" means the union of both datasets' splits. There is no combined run in the published leaderboard.
 
 ---
 
@@ -321,7 +323,7 @@ All of this lives in `ml/ser/audio_features.py` (pure NumPy + SciPy).
 | 8. Log | Convert power to decibels, clip the floor at 80 dB below max | top_db 80 |
 | 9. Normalise | Per clip: subtract mean, divide by std | - |
 
-The result is a `(1, 64, 301)` array per clip. This log-mel matches `librosa`'s output to within 2e-7 (checked during development).
+The result is a `(1, 64, 301)` array per clip. Log-mel is computed in this NumPy file, not by calling librosa, so training and the API share one implementation. It uses the usual speech settings (25 ms window, 10 ms hop, 64 mel bands, HTK mel scale) and is regression-locked by a unit test. It is **not** bit-identical to `librosa.feature.melspectrogram`. The shipped BiLSTM was trained on this NumPy front-end. Swapping in librosa features without retraining would change the inputs the model sees. librosa is used only for the 208-D `stats` vector (SVM and Random Forest).
 
 **At inference**, a recording longer than 3 s is cut into 3-second windows with 50% overlap (up to 10 windows, and the tail is always covered). The model's probabilities are averaged over the windows.
 
@@ -347,9 +349,11 @@ The 208 `stats` numbers are the mean and standard deviation over time of: 40 MFC
 | 4 | `cnn2d` | Deep, image | log-mel | 1.17 M | 4 conv blocks (32-64-128-256 channels) + global average pooling |
 | 5 | `cnn_lstm` | Deep, hybrid | log-mel | 1.34 M | 3 conv blocks, then a 2-layer BiLSTM over time (fixed version of the original model) |
 | 6 | `crnn_attention` | Deep, hybrid | log-mel | 0.75 M | 3 conv blocks, then a BiGRU, then attention pooling |
-| 7 | `wav2vec2` | Self-supervised | waveform | ~95 M | `facebook/wav2vec2-base`, fine-tuned |
-| 8 | `hubert` | Self-supervised | waveform | ~95 M | `facebook/hubert-base-ls960`, fine-tuned |
-| 9 | `wavlm` | Self-supervised | waveform | ~95 M | `microsoft/wavlm-base-plus`, fine-tuned |
+| 7 | `wav2vec2` | Self-supervised | waveform | ~95 M (upstream base; not fine-tuned in the published run) | `facebook/wav2vec2-base`, fine-tuned |
+| 8 | `hubert` | Self-supervised | waveform | ~95 M (upstream base; not fine-tuned in the published run) | `facebook/hubert-base-ls960`, fine-tuned |
+| 9 | `wavlm` | Self-supervised | waveform | ~95 M (upstream base; not fine-tuned in the published run) | `microsoft/wavlm-base-plus`, fine-tuned |
+
+Spectrogram parameter counts in the table are from constructing the modules (628,615 for the BiLSTM; CI checks all four). The "~95 M" SSL figures are the upstream base checkpoints. This repository has no fine-tuned SSL checkpoint and no SSL score.
 
 **Details worth knowing:**
 
@@ -360,8 +364,8 @@ The 208 `stats` numbers are the mean and standard deviation over time of: 40 MFC
   - Instead of using only the last layer, a learnable weighted sum of *all* hidden layers is used. Emotion information tends to sit in the middle layers.
   - LayerDrop is turned off so the number of layers stays fixed.
   - The head is Linear(768 -> 256) -> ReLU -> Dropout -> Linear(256 -> 6).
-  - With `--freeze-backbone` only the head is trained. This is faster and needs less memory, but scores a bit lower.
-- **Deployable models.** Spectrogram models are 2-6 MB as ONNX, so they suit free hosting. SSL models are about 360 MB, so they stay in the comparison only.
+  - With `--freeze-backbone` only the head is trained. That uses less memory. This repo has no score for that setting.
+- **Deployable models.** Spectrogram models are a few MB as ONNX (the shipped BiLSTM file is 2.52 MB), so they suit free hosting. SSL checkpoints are hundreds of MB, so they stay in the comparison only.
 
 All models are registered in `ml/ser/models/__init__.py`. Adding a new model means adding one entry there plus its class.
 
@@ -419,7 +423,7 @@ The original TensorFlow notebook (`notebooks/legacy/`) reached about **22%** tes
 | 3 | **CNN-LSTM reshape.** The CNN output was flattened and reshaped to `(40, -1)`, which mixed time and frequency. | Time stays the sequence axis: `(batch, time, channels x freq)`. |
 | 4 | Stacked MFCC + chroma + mel resized to 40x100 with `zoom`, using the original sample rate. | One clean pipeline: 16 kHz, 3 s, 64-band log-mel. |
 | 5 | Missing imports (`l2`, `compute_class_weight`, `EarlyStopping`). Old librosa call style (`time_stretch(audio, rate)`). | Rewritten as a tested package. |
-| 6 | Single model, single dataset, no comparison. | 9 models x 3 training sets, every test set, leaderboard. |
+| 6 | Single model, single dataset, no comparison. | Code trains up to 9 models x 3 training sets and writes a leaderboard. The published leaderboard is 3 models on CREMA-D. |
 
 ---
 
@@ -427,10 +431,12 @@ The original TensorFlow notebook (`notebooks/legacy/`) reached about **22%** tes
 
 **Requirements:**
 
-- Python 3.10+
-- Node.js 18+
+- Python 3.12+ (the pinned wheels require it; CI uses 3.12)
+- Node.js 18+ (CI uses 20)
 - Git
 - No Docker
+
+Dependencies are pinned in `backend/requirements.txt`, `backend/requirements-dev.txt`, and `ml/requirements.txt`.
 
 ### Clone
 
@@ -460,6 +466,14 @@ uvicorn app.main:app --reload --port 8000
 
 Then open http://localhost:8000/docs. The model in `backend/models/` loads automatically.
 
+Check that the ONNX file loads. The command prints an emotion for a sine wave, which has **no emotion label**. That printout is not accuracy. From `backend/`, with the venv active:
+
+```bash
+python -m app.predict --check
+python -m app.predict path/to/clip.wav
+# or, from the repo root, after `make install-backend`:  make check-model
+```
+
 ### Frontend (manual)
 
 ```bash
@@ -477,10 +491,10 @@ cd ml
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
-pytest -q                                          # smoke test, no datasets needed
+pytest -q                                          # unit tests + synthetic smoke test; no datasets
 ```
 
-Download the datasets (Kaggle links in [section 6](#6-datasets)), then run:
+Download the wavs ([section 6](#6-datasets)). They are not in this repository. Then run:
 
 ```bash
 python -m ser.train --model svm --dataset cremad --cremad-dir path/to/cremad
@@ -489,12 +503,13 @@ python -m ser.compare --runs runs --out ../reports
 python -m ser.export_onnx --run runs/bilstm__cremad --out ../backend/models --leaderboard ../reports/leaderboard.json
 ```
 
-On a laptop CPU:
+Timing from the committed CREMA-D CPU run (`train_seconds` in `reports/leaderboard.json`):
 
-- Classical models take seconds.
-- BiLSTM takes about 1 minute per epoch on CREMA-D.
-- CNN models are much slower.
-- Use a GPU for anything else.
+- Random Forest: 15.3 s
+- SVM: 5.8 s
+- BiLSTM: 2,942 s
+
+CNN and SSL models were not part of that run. Use a GPU for those.
 
 ---
 
@@ -514,7 +529,7 @@ On a laptop CPU:
    - trains the classical and spectrogram models (about 1 hour)
    - trains the SSL models (about 30-60 min per run). If GPU time is short, use `--datasets ravdess cremad` or `--freeze-backbone`.
    - shows the leaderboard and charts
-   - exports the best deployable model (best UAR on "combined") to ONNX
+   - exports the best deployable model. A combined-data run is preferred when one exists; otherwise the best same-dataset spectrogram model is used (on the committed leaderboard, that is the CREMA-D BiLSTM)
    - zips everything into `ser_outputs.zip`
 7. Download the zip, then:
    - copy `export/*` into `backend/models/`
@@ -548,7 +563,10 @@ If a session stops, run the notebook again. Finished runs are skipped and unfini
 |---|---|
 | `python -m ser.run_all --ravdess-dir ... --cremad-dir ... [--models ...] [--datasets ...]` | Every model x dataset, skips finished runs, then builds the report |
 | `python -m ser.compare --runs runs --out reports` | Leaderboard `.md/.csv/.json` + `uar_by_model.png` + `cross_dataset.png` |
-| `python -m ser.export_onnx --run runs/<model>__<dataset> --out ../backend/models` | Export to ONNX, check it matches PyTorch, write metadata JSON |
+| `python -m ser.export_onnx --run runs/<model>__<dataset> --out ../backend/models` | Export to ONNX, check it matches PyTorch (max abs diff under 1e-4), write metadata JSON |
+| `python -m ser.export_onnx --best-from reports/leaderboard.csv --runs-dir runs --out ../backend/models` | Export the row `best_deployable` would pick |
+| `python -m app.predict --check` (from `backend/`) | Load the ONNX model on a synthetic tone. Not an accuracy number |
+| `python -m app.predict clip.wav` (from `backend/`) | Predict one file. Prints the file's probabilities and, separately, the model's reported test UAR |
 
 ---
 
@@ -673,10 +691,12 @@ cd frontend && npm run build
 # or: make ml-test backend-test frontend-build
 ```
 
-**Checks done before deployment:**
+**What CI actually checks:**
 
-- The ONNX output equals the PyTorch output (max difference < 1e-4) for every exported model.
-- The backend pipeline on 120 real CREMA-D test clips gave 52.5% accuracy, matching the training-side number (52.6%). So the features are consistent between training and serving.
+- Backend: `/api/health`, `/api/models`, `/api/results`, `/api/predict`, bad audio, the feature-file copy, and `python -m app.predict` (including `--check` on the committed ONNX file). The synthetic tone's predicted emotion is not asserted.
+- The confusion matrices in `reports/leaderboard.json` recompute to the stored accuracy, UAR, macro-F1, and per-class F1. The README results table, the BiLSTM confusion matrix, and `backend/models/bilstm__cremad.json` must match those files.
+- ML: speaker-independent split, a locked log-mel vector, a one-file feature cache, parameter counts for the four spectrogram nets, and an end-to-end smoke test on synthetic tones (six models, no dataset download).
+- `python -m ser.export_onnx` refuses to write metadata if a freshly exported ONNX file differs from PyTorch by more than 1e-4. The training checkpoint (`best.pt`) is gitignored, so CI cannot repeat that check on the committed ONNX file. CI only checks that the committed file returns a 6-way probability distribution.
 
 ---
 
@@ -712,6 +732,7 @@ cd frontend && npm run build
 | Training is very slow | Use a GPU (Kaggle). On CPU use `svm`, `random_forest` or `bilstm`. |
 | Kaggle session stopped mid-way | Run the notebook again. Runs resume from `last.pt`. |
 | `test_features_in_sync` fails | Run `cp ml/ser/audio_features.py backend/app/audio_features.py`. |
+| Feature cache seems to ignore a preprocessing change | The cache folder name includes a hash of the front-end settings (`feature_stamp`). A new hash extracts features again. Delete `ml/cache/` to reclaim disk. |
 
 ---
 

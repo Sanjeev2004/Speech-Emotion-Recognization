@@ -1,6 +1,7 @@
 """Export a trained PyTorch model to ONNX for the backend.
 
     python -m ser.export_onnx --run runs/cnn2d__combined --out ../backend/models
+    python -m ser.export_onnx --best-from reports/leaderboard.csv --runs-dir runs --out ../backend/models
 
 Writes <out>/<model>__<dataset>.onnx and a matching .json with labels, input type and
 test metrics. The backend only needs onnxruntime (no PyTorch), which keeps the server
@@ -9,6 +10,7 @@ small enough for a free 512 MB instance.
 from __future__ import annotations
 
 import argparse
+import inspect
 import json
 import shutil
 from pathlib import Path
@@ -20,6 +22,29 @@ from .labels import EMOTIONS
 from .models import REGISTRY, build_model
 
 
+def _load_weights(path):
+    import torch
+    try:
+        return torch.load(path, map_location="cpu", weights_only=True)
+    except TypeError:  # PyTorch before the weights_only argument
+        return torch.load(path, map_location="cpu")
+
+
+def _export(module, dummy, path: Path, input_name: str, opset: int) -> None:
+    import torch
+    kwargs = dict(
+        input_names=[input_name],
+        output_names=["probs"],
+        dynamic_axes={input_name: {0: "batch"}, "probs": {0: "batch"}},
+        opset_version=opset,
+    )
+    # dynamo=False keeps the classic exporter, which is the one that handles LSTM/GRU.
+    # Older PyTorch builds do not have the argument.
+    if "dynamo" in inspect.signature(torch.onnx.export).parameters:
+        kwargs["dynamo"] = False
+    torch.onnx.export(module, dummy, str(path), **kwargs)
+
+
 def export(run_dir: str | Path, out_dir: str | Path, opset: int = 17) -> Path:
     import torch
 
@@ -29,7 +54,7 @@ def export(run_dir: str | Path, out_dir: str | Path, opset: int = 17) -> Path:
     if spec.kind == "classical":
         raise SystemExit("Classical models are only for comparison; export a deep model.")
     model = build_model(spec.name, len(EMOTIONS))
-    model.load_state_dict(torch.load(run_dir / "best.pt", map_location="cpu"))
+    model.load_state_dict(_load_weights(run_dir / "best.pt"))
     model.eval()
 
     if spec.input == "logmel":
@@ -51,9 +76,7 @@ def export(run_dir: str | Path, out_dir: str | Path, opset: int = 17) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     onnx_path = out_dir / f"{name}.onnx"
     wrapped = WithSoftmax(model).eval()   # eval mode: no dropout, BatchNorm uses running stats
-    torch.onnx.export(wrapped, dummy, str(onnx_path), input_names=[input_name],
-                      output_names=["probs"], dynamic_axes={input_name: {0: "batch"}, "probs": {0: "batch"}},
-                      opset_version=opset, dynamo=False)  # classic exporter: stable for LSTM/GRU
+    _export(wrapped, dummy, onnx_path, input_name, opset)
 
     # sanity check: ONNX output == PyTorch output
     import onnxruntime as ort
@@ -78,14 +101,26 @@ def export(run_dir: str | Path, out_dir: str | Path, opset: int = 17) -> Path:
     return onnx_path
 
 
-def main():
+def main(argv: list[str] | None = None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--run", nargs="+", required=True, help="one or more runs/<model>__<dataset> folders")
+    p.add_argument("--run", nargs="*", help="one or more runs/<model>__<dataset> folders")
+    p.add_argument("--best-from", help="leaderboard.csv: export the best deployable same-dataset model")
+    p.add_argument("--runs-dir", default="runs", help="where --best-from looks for run folders")
     p.add_argument("--out", default="../backend/models")
     p.add_argument("--leaderboard", default="reports/leaderboard.json",
                    help="also copy the comparison report next to the models")
-    a = p.parse_args()
-    for r in a.run:
+    a = p.parse_args(argv)
+    runs = list(a.run or [])
+    if a.best_from:
+        import pandas as pd
+        from .compare import best_deployable
+        row = best_deployable(pd.read_csv(a.best_from))
+        chosen = Path(a.runs_dir) / f"{row.model}__{row.train_dataset}"
+        print(f"[export] selected {row.model} trained on {row.train_dataset} (UAR {row.uar:.3f}) -> {chosen}")
+        runs.append(str(chosen))
+    if not runs:
+        p.error("Pass --run and/or --best-from")
+    for r in runs:
         export(r, a.out)
     if Path(a.leaderboard).exists():
         shutil.copy(a.leaderboard, Path(a.out) / "leaderboard.json")

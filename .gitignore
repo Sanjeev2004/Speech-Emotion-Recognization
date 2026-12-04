@@ -16,6 +16,14 @@ htmlcov/
 ml/cache/
 ml/runs/
 ml/data/
+data/
+
+# Datasets are downloaded, never committed
+*.wav
+*.flac
+*.mp3
+*.ogg
+*.npy
 *.pt
 *.joblib
 *.zip

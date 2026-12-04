@@ -30,6 +30,7 @@ def main():
     p.add_argument("--force", action="store_true", help="re-train even if result.json exists")
     a = p.parse_args()
 
+    failed = []
     for dataset in a.datasets:
         for model in a.models:
             if (Path(a.out) / f"{model}__{dataset}" / "result.json").exists() and not a.force:
@@ -47,9 +48,12 @@ def main():
                 argv += ["--freeze-backbone"]
             try:
                 train.run(train.parser().parse_args(argv))
-            except Exception:  # one failing model should not kill the whole sweep
+            except Exception:  # keep going so one model does not throw away the sweep
                 traceback.print_exc()
+                failed.append(f"{model}__{dataset}")
     compare.build_report(a.out, a.report_dir)
+    if failed:
+        raise SystemExit("These runs failed: " + ", ".join(failed))
 
 
 if __name__ == "__main__":

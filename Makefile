@@ -1,4 +1,4 @@
-.PHONY: help backend frontend ml-test backend-test frontend-build install-backend install-frontend run
+.PHONY: help backend frontend ml-test backend-test frontend-build install-backend install-frontend run check-model predict
 
 help:
 	@echo "Speech Emotion Recognition — common targets"
@@ -10,9 +10,11 @@ help:
 	@echo "  make backend-test      pytest in backend/"
 	@echo "  make ml-test           pytest in ml/"
 	@echo "  make frontend-build    Production build of the React app"
+	@echo "  make check-model       Load the ONNX model on a synthetic tone"
+	@echo "  make predict WAV=f.wav Predict one audio file"
 
 install-backend:
-	cd backend && python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt && .venv/bin/pip install onnx
+	cd backend && python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 
 install-frontend:
 	cd frontend && npm install
@@ -36,3 +38,10 @@ ml-test:
 
 frontend-build:
 	cd frontend && npm run build
+
+check-model:
+	cd backend && (test -x .venv/bin/python && .venv/bin/python || python) -m app.predict --check
+
+predict:
+	@test -n "$(WAV)" || (echo "Usage: make predict WAV=clip.wav" && exit 1)
+	cd backend && (test -x .venv/bin/python && .venv/bin/python || python) -m app.predict "$(abspath $(WAV))"

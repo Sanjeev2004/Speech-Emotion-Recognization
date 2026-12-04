@@ -11,7 +11,7 @@ services:
     healthCheckPath: /api/health
     envVars:
       - key: PYTHON_VERSION
-        value: 3.11.9
+        value: 3.12.3
       - key: ALLOWED_ORIGINS
         value: http://localhost:5173
       - key: ALLOWED_ORIGIN_REGEX

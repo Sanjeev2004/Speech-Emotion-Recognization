@@ -17,7 +17,6 @@ if [[ ! -x backend/.venv/bin/uvicorn ]]; then
   echo "Creating backend/.venv and installing dependencies..."
   python3 -m venv backend/.venv
   backend/.venv/bin/pip install -r backend/requirements-dev.txt
-  backend/.venv/bin/pip install onnx
 fi
 
 if [[ ! -d frontend/node_modules ]]; then
