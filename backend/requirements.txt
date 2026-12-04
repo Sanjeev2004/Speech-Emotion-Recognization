@@ -1,8 +1,8 @@
-# Inference only: no PyTorch, no librosa -> fits Render free tier (512 MB RAM)
-fastapi>=0.110
-uvicorn[standard]>=0.29
-python-multipart>=0.0.9
-numpy>=1.26
-scipy>=1.11
-soundfile>=0.12
-onnxruntime>=1.17
+# Inference only: no PyTorch, no librosa. Pinned on Python 3.12.
+fastapi==0.165.1
+uvicorn[standard]==0.55.0
+python-multipart==0.0.34
+numpy==2.5.5
+scipy==1.18.1
+soundfile==0.14.0
+onnxruntime==1.32.0

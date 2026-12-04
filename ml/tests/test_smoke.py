@@ -70,6 +70,10 @@ def test_train_each_model(data, tmp_path_factory, model):
     res = train.run(args)
     assert set(res["test"]) == {"ravdess", "cremad", "combined"}
     assert res["test"]["combined"]["accuracy"] > 1 / 6      # better than chance
+    for splits in res["split_sizes"].values():
+        assert set(splits) >= {"train", "val", "test"}
+        assert all(type(n) is int for n in splits.values())
+    json.loads((out / f"{model}__combined" / "result.json").read_text())
 
 
 def test_compare_and_export(tmp_path_factory):

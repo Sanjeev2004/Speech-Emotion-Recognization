@@ -18,6 +18,28 @@ from pathlib import Path
 import pandas as pd
 
 
+def best_deployable(df: pd.DataFrame):
+    """Pick the leaderboard row to export for the API.
+
+    Same-dataset scores only. Prefer a model trained on ``combined`` when that
+    run exists, otherwise the best score among the datasets that were actually
+    trained. SVM and random forest are comparison-only (``deployable=False``).
+    """
+    from .models import REGISTRY
+    if df is None or len(df) == 0:
+        raise SystemExit("Leaderboard is empty; train a model first.")
+    same = df[df["train_dataset"] == df["test_dataset"]].copy()
+    same = same[same["model"].map(lambda name: bool(REGISTRY[name].deployable))]
+    if same.empty:
+        raise SystemExit(
+            "No deployable model has a same-dataset score yet. "
+            "Train bilstm, cnn2d, cnn_lstm, or crnn_attention."
+        )
+    combined = same[same["train_dataset"] == "combined"]
+    pool = combined if len(combined) else same
+    return pool.sort_values(["uar", "macro_f1"], ascending=False).iloc[0]
+
+
 def load_results(runs_dir: str | Path) -> list[dict]:
     return [json.loads(p.read_text()) for p in sorted(Path(runs_dir).glob("*/result.json"))]
 

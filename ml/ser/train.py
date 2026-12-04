@@ -30,6 +30,33 @@ from .models import REGISTRY, build_model
 N_CLASSES = len(EMOTIONS)
 
 
+def _json_default(obj):
+    if isinstance(obj, np.integer):
+        return int(obj)
+    if isinstance(obj, np.floating):
+        return float(obj)
+    if isinstance(obj, np.ndarray):
+        return obj.tolist()
+    raise TypeError(f"{type(obj).__name__} is not JSON serializable")
+
+
+def _split_sizes(df: pd.DataFrame) -> dict:
+    """dataset -> split -> clip count, as plain Python ints."""
+    counts = df.groupby(["dataset", "split"]).size().unstack(fill_value=0)
+    return {
+        str(dataset): {str(split): int(counts.loc[dataset, split]) for split in counts.columns}
+        for dataset in counts.index
+    }
+
+
+def _load_weights(path, device):
+    import torch
+    try:
+        return torch.load(path, map_location=device, weights_only=True)
+    except TypeError:  # PyTorch before the weights_only argument
+        return torch.load(path, map_location=device)
+
+
 def set_seed(seed: int):
     random.seed(seed)
     np.random.seed(seed)
@@ -193,7 +220,7 @@ def train_torch(args, df, feats, run_dir: Path) -> dict:
     train_time = time.time() - t0
     pd.DataFrame(history).to_csv(run_dir / "history.csv", index=False)
 
-    model.load_state_dict(torch.load(run_dir / "best.pt", map_location=device))
+    model.load_state_dict(_load_weights(run_dir / "best.pt", device))
     results = {}
     for target in eval_targets(df):
         te = split_indices(df, target, "test")
@@ -221,8 +248,8 @@ def run(args) -> dict:
     result = {"model": args.model, "kind": spec.kind, "input": spec.input,
               "description": spec.description, "train_dataset": args.dataset,
               "emotions": EMOTIONS, "seed": args.seed,
-              "split_sizes": df.groupby(["dataset", "split"]).size().unstack().to_dict(), **out}
-    (run_dir / "result.json").write_text(json.dumps(result, indent=2))
+              "split_sizes": _split_sizes(df), **out}
+    (run_dir / "result.json").write_text(json.dumps(result, indent=2, default=_json_default))
     own = result["test"].get(args.dataset, {})
     print(f"[done] {args.model} / {args.dataset}: test acc {own.get('accuracy', 0):.3f}  "
           f"UAR {own.get('uar', 0):.3f}  -> {run_dir / 'result.json'}")

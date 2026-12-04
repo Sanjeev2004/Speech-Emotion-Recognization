@@ -31,6 +31,30 @@ def load_audio(path: str) -> tuple[np.ndarray, int]:
     return audio, sr
 
 
+# Bump when stats_features changes. The cache directory name includes this, so an
+# old cache cannot be reused with a different descriptor.
+STATS_VERSION = "mfcc40-delta-chroma-contrast-centroid-bandwidth-rolloff-zcr-rms-v1"
+
+
+def feature_stamp() -> str:
+    """Identity of the front-end. Changing it writes a new cache directory."""
+    payload = {
+        "sample_rate": af.SAMPLE_RATE,
+        "clip_seconds": af.CLIP_SECONDS,
+        "n_fft": af.N_FFT,
+        "win_length": af.WIN_LENGTH,
+        "hop_length": af.HOP_LENGTH,
+        "n_mels": af.N_MELS,
+        "f_min": af.F_MIN,
+        "f_max": af.F_MAX,
+        "top_db": af.TOP_DB,
+        "trim_top_db": 30.0,
+        "stats": STATS_VERSION,
+    }
+    blob = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha1(blob.encode()).hexdigest()[:12]
+
+
 def stats_features(clip: np.ndarray, sr: int = af.SAMPLE_RATE) -> np.ndarray:
     """Classic SER descriptor: mean/std of MFCC, deltas, chroma, spectral shape, energy."""
     import librosa
@@ -56,7 +80,7 @@ def _process(path: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 def _manifest_key(df: pd.DataFrame) -> str:
     h = hashlib.md5("\n".join(df["path"]).encode()).hexdigest()[:10]
-    return f"{len(df)}_{h}"
+    return f"{len(df)}_{h}_{feature_stamp()}"
 
 
 def build_cache(df: pd.DataFrame, cache_dir: str | Path, n_jobs: int = -1) -> dict[str, np.ndarray]:
@@ -79,5 +103,6 @@ def build_cache(df: pd.DataFrame, cache_dir: str | Path, n_jobs: int = -1) -> di
     df.to_csv(cache_dir / "manifest.csv", index=False)
     (cache_dir / "info.json").write_text(json.dumps(
         {"n": len(df), "sample_rate": af.SAMPLE_RATE, "clip_seconds": af.CLIP_SECONDS,
-         "n_mels": af.N_MELS, "n_frames": af.N_FRAMES, "stats_dim": int(stats.shape[1])}, indent=2))
+         "n_mels": af.N_MELS, "n_frames": af.N_FRAMES, "stats_dim": int(stats.shape[1]),
+         "feature_stamp": feature_stamp()}, indent=2))
     return {"waves": waves, "logmel": logmel, "stats": stats}
